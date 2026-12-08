@@ -44,7 +44,7 @@ struct Pic {
     slave: Pic0,
 }
 
-static PIC: Mutex<Pic> = Mutex::new(Pic {
+const INITIAL_PIC: Pic = Pic {
     master: Pic0 {
         // all irqs off
         irq_mask: 0,
@@ -89,7 +89,9 @@ static PIC: Mutex<Pic> = Mutex::new(Pic {
         master: false,
         dummy: 0,
     },
-});
+};
+
+static PIC: Mutex<Pic> = Mutex::new(INITIAL_PIC);
 
 fn get_pic() -> MutexGuard<'static, Pic> { PIC.try_lock().unwrap() }
 
@@ -333,7 +335,11 @@ pub fn pic_acknowledge_irq() -> Option<u8> {
 fn acknowledge_irq_slave(pic: &mut Pic) -> Option<u8> {
     let irq = match pic.slave.get_irq() {
         Some(i) => i,
-        None => return None,
+        // The slave's request went away (masked, or a level-triggered line dropped) after the
+        // master latched irq 2, and the master has now put irq 2 in service. Deliver a spurious
+        // irq 15 (the slave's irq 7, slave isr untouched) like the 8259a does, so that the guest
+        // sends the eoi that takes irq 2 out of service on the master.
+        None => return Some(pic.slave.irq_map | 7),
     };
 
     if pic.slave.irr == 0 {
@@ -400,3 +406,24 @@ pub fn port4D0_read() -> u32 { get_pic().master.elcr as u32 }
 pub fn port4D1_read() -> u32 { get_pic().slave.elcr as u32 }
 pub fn port4D0_write(v: u8) { get_pic().master.elcr = v }
 pub fn port4D1_write(v: u8) { get_pic().slave.elcr = v }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slave_request_withdrawn_before_acknowledge() {
+        *get_pic() = INITIAL_PIC;
+        get_pic().slave.irq_map = 0x38; // slave vectors 0x38-0x3f
+        port21_write(!0x04); // unmask irq 2 (cascade)
+        portA1_write(!0x04); // unmask irq 10
+
+        // irq 10 makes the master latch irq 2, then the guest masks irq 10 before the cpu takes
+        // the interrupt
+        set_irq(10);
+        portA1_write(0xff);
+
+        // spurious irq 15 (the slave's irq 7); None would leave irq 2 in service on the master
+        assert_eq!(pic_acknowledge_irq(), Some(0x38 + 7));
+    }
+}
