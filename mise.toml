@@ -1,0 +1,13 @@
+# Fork only (tonyo/v86, branch main-my): the tools for building release tarballs.
+[settings]
+minimum_release_age = "7d"
+lockfile = true
+lockfile_platforms = ["linux-x64"]
+
+[tools]
+rust = { version = "1.100.1", targets = "wasm32-unknown-unknown", profile = "minimal" }
+# clang with the wasm32 target, for softfloat.o and zstddeclib.o
+"github:WebAssembly/wasi-sdk" = { version = "wasi-sdk-34", asset_pattern = "wasi-sdk-34.0-x86_64-linux.tar.gz" }
+# for the closure compiler
+java = "temurin-21.0.13+9.0.LTS"
+node = "24.22.3"

@@ -1,0 +1,48 @@
+# Fork only (tonyo/v86, branch main-my): builds the npm package and attaches it to a
+# GitHub Release. Tag a commit on main-my as <upstream version>-tonyo.<n>, e.g. 0.5.494-tonyo.1.
+name: Release (fork)
+
+on:
+  push:
+    tags: ["*-tonyo.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.11.16
+
+      - name: Closure compiler
+        run: |
+          make closure-compiler/compiler.jar
+          echo "64f161c65a3dba42c9a4f5a79db335ac0e757fcba486cd7928205ac4c258ef08  closure-compiler/compiler.jar" | sha256sum -c
+
+      # The same files as the npm package
+      - name: Build
+        run: make all-debug all build/v86-fallback.wasm
+
+      - name: Rust tests
+        run: make rust-test
+
+      - name: Pack
+        run: |
+          npm pkg set version="$GITHUB_REF_NAME"
+          npm pack
+          sha256sum v86-*.tgz | tee SHA256SUMS
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Built from $(git rev-parse --short HEAD) on main-my." \
+            v86-*.tgz SHA256SUMS
